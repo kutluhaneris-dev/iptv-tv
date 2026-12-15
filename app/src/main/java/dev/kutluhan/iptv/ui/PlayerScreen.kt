@@ -1,6 +1,7 @@
 package dev.kutluhan.iptv.ui
 
 import android.content.Context
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
@@ -82,6 +83,8 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 import dev.kutluhan.iptv.data.PlayerMode
 import dev.kutluhan.iptv.data.FavKeys
+
+private const val ZAP_SETTLE_MS = 400L
 
 internal fun buildPlayer(context: Context, mode: PlayerMode, light: Boolean = false): ExoPlayer {
     val http = OkHttpDataSource.Factory(Http.client)
@@ -286,14 +289,21 @@ fun PlayerScreen(vm: AppViewModel, items: List<PlayItem>, startIndex: Int, onInd
         onDispose { lifecycle.removeObserver(observer) }
     }
 
+    // While the remote keeps zapping, only the channel it stops on is opened: opening and tearing
+    // down a hardware decoder for every channel passed over made the remote lag behind.
+    val lastZap = remember { longArrayOf(0L) }
     LaunchedEffect(index) {
         error = null
         retries = 0
+        showOverlay()
+        val now = SystemClock.uptimeMillis()
+        val rapid = now - lastZap[0] < ZAP_SETTLE_MS * 2
+        lastZap[0] = now
+        if (rapid) delay(ZAP_SETTLE_MS)
         player.setMediaItem(mediaItemFor(item))
         player.prepare()
         player.playWhenReady = true
         item.channel?.let { vm.loadEpg(it) }
-        showOverlay()
     }
 
     // Live streams drop now and then; quietly reconnect a few times before giving up.
