@@ -1,0 +1,3 @@
+# Compile all of the app's own code ahead of time; the TV is too slow to run it interpreted.
+Ldev/kutluhan/iptv/**;
+HSPLdev/kutluhan/iptv/**->**(**)**

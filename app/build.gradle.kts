@@ -76,4 +76,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Installs the baseline profiles (ours and the libraries') on a sideloaded install, so the
+    // app runs compiled instead of interpreted, also after a TV system update wipes the old code.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 }
