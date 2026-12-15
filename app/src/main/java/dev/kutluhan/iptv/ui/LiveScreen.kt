@@ -6,10 +6,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -83,19 +82,25 @@ fun LiveScreen(vm: AppViewModel, catalog: Catalog, state: HomeState, nav: Naviga
         }
     }
     var focused by remember { mutableStateOf<LiveChannel?>(null) }
+    // The preview panel follows only once focus rests, so walking the list doesn't redraw it on every step.
+    var previewed by remember { mutableStateOf<LiveChannel?>(null) }
+    LaunchedEffect(focused) {
+        if (previewed != null) delay(PREVIEW_SETTLE_MS)
+        previewed = focused
+    }
 
     val categoryList = rememberLazyListState()
     val selectedCategory = remember { FocusRequester() }
     val selectedIndex = categories.indexOfFirst { it.first == state.liveCategory }
     // Each category starts at its top, instead of keeping the scroll offset of the previous one.
     val channelList = remember(state.liveCategory) { LazyListState() }
-    var lastChannel by remember(state.liveCategory) { mutableIntStateOf(0) }
-    val channelEntry = remember { FocusRequester() }
-    val channelTarget by remember(channelList) {
-        derivedStateOf {
-            val visible = channelList.layoutInfo.visibleItemsInfo
-            if (visible.any { it.index == lastChannel }) lastChannel else channelList.firstVisibleItemIndex
-        }
+    // Plain (non-state) holders: they are read only when focus enters the list, so moving between
+    // rows doesn't recompose every visible row the way a state read in each row did.
+    val lastChannel = remember(state.liveCategory) { intArrayOf(0) }
+    val channelRequesters = remember(state.liveCategory) { HashMap<Int, FocusRequester>() }
+    fun channelTarget(): Int {
+        val visible = channelList.layoutInfo.visibleItemsInfo
+        return if (visible.any { it.index == lastChannel[0] }) lastChannel[0] else channelList.firstVisibleItemIndex
     }
 
     Row(Modifier.fillMaxHeight()) {
@@ -129,11 +134,16 @@ fun LiveScreen(vm: AppViewModel, catalog: Catalog, state: HomeState, nav: Naviga
                 LazyColumn(
                     Modifier
                         .weight(1f)
-                        .enterAt(channelEntry) { channelList.layoutInfo.visibleItemsInfo.any { it.index == channelTarget } },
+                        .focusProperties { enter = { channelRequesters[channelTarget()] ?: FocusRequester.Default } },
                     state = channelList,
                 ) {
                     itemsIndexed(channels, key = { i, ch -> "$i:${ch.id}" }) { index, ch ->
                         val key = "live:${ch.id}"
+                        val requester = remember { FocusRequester() }
+                        DisposableEffect(index, requester) {
+                            channelRequesters[index] = requester
+                            onDispose { if (channelRequesters[index] === requester) channelRequesters.remove(index) }
+                        }
                         val now = vm.epg[ch.id]?.firstOrNull { it.isNow() }
                         TvRow(
                             text = ch.name,
@@ -142,11 +152,10 @@ fun LiveScreen(vm: AppViewModel, catalog: Catalog, state: HomeState, nav: Naviga
                             secondary = now?.title,
                             reserveSecondary = true,
                             favorite = FavKeys.live(ch.id) in favorites,
-                            modifier = (if (index == channelTarget) Modifier.focusRequester(channelEntry) else Modifier)
-                                .restorableFocus(state, key),
+                            modifier = Modifier.focusRequester(requester).restorableFocus(state, key),
                             onFocus = {
                                 focused = ch
-                                lastChannel = index
+                                lastChannel[0] = index
                             },
                             onLongClick = { vm.toggleFavorite(FavKeys.live(ch.id)) },
                             onClick = {
@@ -160,9 +169,11 @@ fun LiveScreen(vm: AppViewModel, catalog: Catalog, state: HomeState, nav: Naviga
             }
         }
         Spacer(Modifier.width(12.dp))
-        ChannelPreview(vm, focused, Modifier.weight(1f).fillMaxHeight())
+        ChannelPreview(vm, previewed, Modifier.weight(1f).fillMaxHeight())
     }
 }
+
+private const val PREVIEW_SETTLE_MS = 250L
 
 private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
 
@@ -175,7 +186,7 @@ private fun ChannelPreview(vm: AppViewModel, channel: LiveChannel?, modifier: Mo
         return
     }
     LaunchedEffect(channel.id) {
-        delay(350) // don't fire a request for every channel while scrolling
+        delay(150) // the panel itself already waits for focus to rest
         vm.loadEpg(channel)
     }
     val programs = vm.epg[channel.id]
@@ -279,7 +290,7 @@ private fun PreviewVideo(channel: LiveChannel) {
         failed = false
         player.stop()
         player.clearMediaItems()
-        delay(900) // only open a stream once the user stops on a channel
+        delay(700) // only open a stream once the user stops on a channel
         player.setMediaItem(mediaItemFor(channel.toPlayItem()))
         player.prepare()
         player.playWhenReady = true
